@@ -66,7 +66,18 @@
 
 样例和人工标注的相关片段编号保存在 `evaluation/retrieval_cases.json`。脚本报告片段召回率、无答案时正确返回空列表的比例，以及结果完全匹配的比例，并列出发生漏检或多返回的用例。这组小样例用于建立检索基线，模型答案的质量需要另行评测。
 
-`knowledge_passage_embeddings` 保存 384 维向量，为多语种模型 `multilingual-e5-small` 的后续实验准备。最近邻查询在同一个模型内按余弦距离排序。当前知识检索接口仍使用关键词。
+### 生成知识片段向量
+
+数据库初始化后，可以单独安装 CPU 嵌入依赖，并把知识片段转换成向量后写入 PostgreSQL。
+
+```powershell
+& .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements-embeddings.txt
+& .\.venv\Scripts\python.exe -X utf8 -m backend.index_knowledge
+```
+
+首次运行会下载约 470 MB 的模型权重，缓存在 `tmp/embeddings`。嵌入计算在本机完成。索引脚本使用 Multilingual E5 Small 生成 384 维向量，按模型版本和片段编号更新现有记录。
+
+E5 对资料加 `passage:` 前缀，对用户问题加 `query:` 前缀，但两者都由同一个模型编码，才能比较向量距离。当前知识检索接口仍使用关键词，向量索引可独立验证。
 
 ### RAG 问答评测
 
