@@ -91,6 +91,14 @@ E5 对资料加 `passage:` 前缀，对用户问题加 `query:` 前缀，但两�
 
 首轮本地评测中，两种检索的首位命中均为 7/7；无答案时，关键词误返回 0/3、无阈值向量误返回 3/3。例如，无答案的「Python 并发」距离为 0.1432，比有答案的「列表尾部」的 0.1445 还小，单一距离上限无法同时拒绝前者并保留后者。
 
+#### 留出集
+
+`evaluation/retrieval_holdout_cases.json` 独立于上述基线，覆盖 Python 列表、LLM 上下文和 RAG 流程，含 12 道有依据的同义改写题和 12 道易混淆的无答案题。空标注表示当前知识片段不足以作答，不代表这个问题没有答案。用基线开发检索或拒答规则，用留出集检验效果，不按留出集的错题逐条修改规则。
+
+```powershell
+& .\.venv\Scripts\python.exe -X utf8 -m evaluation.compare_retrieval --holdout
+```
+
 ### RAG 问答评测
 
 在项目根目录运行以下命令。第一条只校验 `evaluation/answer_cases.json`，第二条读取本地模型配置并实际发起推理请求。

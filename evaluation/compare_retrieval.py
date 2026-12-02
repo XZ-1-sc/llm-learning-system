@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 
@@ -8,8 +9,9 @@ from backend.vector_store import find_nearest_passages
 from evaluation.evaluate_retrieval import format_metric
 
 
-def main() -> None:
-    cases = json.loads(Path(__file__).with_name("retrieval_cases.json").read_text(encoding="utf-8"))
+def main(holdout: bool = False) -> None:
+    filename = "retrieval_holdout_cases.json" if holdout else "retrieval_cases.json"
+    cases = json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
     known_ids = {passage.id for passage in KNOWLEDGE_PASSAGES}
     embeddings = embed_texts([case["query"] for case in cases], "query")
     answerable_distances = []
@@ -54,4 +56,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="离线比较关键词检索与无阈值向量检索")
+    parser.add_argument("--holdout", action="store_true", help="使用独立标注的留出集，不使用基线样例")
+    main(holdout=parser.parse_args().holdout)
