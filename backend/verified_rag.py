@@ -10,6 +10,7 @@ from backend.embeddings import EMBEDDING_MODEL_KEY, embed_texts
 from backend.knowledge import KNOWLEDGE_PASSAGES
 from backend.rag_answer import answer_from_context, judge_evidence
 from backend.schemas import KnowledgePassageRead, RagCitation, RagContextRead, RagTrace, VerifiedRagAnswerRead
+from backend.trace_store import save_trace
 from backend.vector_store import find_nearest_passages
 
 
@@ -67,7 +68,12 @@ def answer_with_verification(question: str, trace: RagTrace | None = None) -> Ve
         trace.outcome = result.status
     finally:
         trace.total_ms = round((perf_counter() - started) * 1000, 3)
-        logging.getLogger("uvicorn.error").info("rag_trace %s", trace.model_dump_json())
+        logger = logging.getLogger("uvicorn.error")
+        logger.info("rag_trace %s", trace.model_dump_json())
+        try:
+            save_trace(trace)
+        except (psycopg.Error, OSError, KeyError, ValueError) as error:
+            logger.warning("rag_trace_save_failed trace_id=%s error=%s", trace.trace_id, type(error).__name__)
     return VerifiedRagAnswerRead(
         **result.model_dump(),
         evidence_quote=verdict.quote if result.status == "answered" else None,

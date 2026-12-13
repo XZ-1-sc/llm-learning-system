@@ -21,13 +21,14 @@
    docker compose up -d db
    ```
 
-4. 数据库就绪后，依次创建画像表、诊断结果表，启用 pgvector，再创建知识片段向量表。逐条执行，确认前一条成功再执行下一条。前两张表已存在时可跳过对应命令，后两个脚本可重复运行。
+4. 数据库就绪后，依次创建画像表、诊断结果表，启用 pgvector，再创建知识片段向量表和追踪表。逐条执行，确认前一条成功再执行下一条。前两张表已存在时可跳过对应命令，后三个脚本可重复运行。
 
    ```powershell
    Get-Content -Raw -Encoding UTF8 .\backend\schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    Get-Content -Raw -Encoding UTF8 .\backend\diagnostics_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    Get-Content -Raw -Encoding UTF8 .\backend\enable_pgvector.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    Get-Content -Raw -Encoding UTF8 .\backend\knowledge_embeddings_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
+   Get-Content -Raw -Encoding UTF8 .\backend\rag_traces_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    ```
 
 5. 启动后端。
@@ -74,7 +75,9 @@
 - `model_calls` 统计外部模型请求尝试次数，包括已发起但失败的调用，不包括本地 E5 编码。未配置模型时为 0，核验拒绝时为 1，核验并生成通常为 2。
 - `stage_ms` 按毫秒记录实际执行的 `embedding`、`retrieval`、`verification`、`generation`。跳过的阶段不出现，出错的阶段保留耗时并标记在 `failed_stage`。`total_ms` 是问答处理总耗时，不含客户端网络传输。首次编码可能包含模型加载时间。
 
-追踪日志不包含问题、答案、引文或密钥。记录随响应和服务日志输出，本步不写入数据库。
+问答流程结束后，服务用独立事务将追踪元数据写入 PostgreSQL 的 `rag_traces` 表，包括正常回答、资料不足和执行出错的记录。`trace_id` 是唯一标识，重复写入保留第一条记录。`created_at` 为写入时间，`total_ms` 不含保存追踪记录的耗时。追踪表和追踪日志都不包含问题、答案、引文或密钥。
+
+已有数据库只需补跑第 4 步的 `rag_traces_schema.sql`。若追踪写入失败，原问答结果或错误码不变，服务日志会输出 `rag_trace_save_failed` 和追踪编号，记录不会自动补写。
 
 ### 离线检索评测
 
