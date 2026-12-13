@@ -1,3 +1,4 @@
+import hmac
 import os
 import secrets
 from collections.abc import Iterator
@@ -10,7 +11,7 @@ import jwt
 import psycopg
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, SecretStr
 
@@ -22,6 +23,7 @@ bearer = HTTPBearer(auto_error=False)
 hasher = PasswordHasher()
 dummy_hash = hasher.hash(secrets.token_urlsafe(32))
 ISSUER = "llm-learning-system"
+LOGIN_LIMIT = 10
 
 
 class Credentials(BaseModel):
@@ -82,10 +84,32 @@ def register(credentials: Credentials) -> UserRead:
     return UserRead(id=row[0], username=username)
 
 
-@router.post("/login")
-def login(credentials: Credentials, response: Response) -> TokenRead:
+def check_login_limit(connection: psycopg.Connection, request: Request, key: str) -> None:
+    host = request.client.host if request.client else "unknown"
+    source_hash = hmac.digest(key.encode(), f"login-limit:{host}".encode(), "sha256")
+    connection.execute("DELETE FROM login_rate_limits WHERE reset_at <= CURRENT_TIMESTAMP")
+    attempts, remaining = connection.execute(
+        """
+        INSERT INTO login_rate_limits (source_hash, attempts, reset_at)
+        VALUES (%s, 1, CURRENT_TIMESTAMP + INTERVAL '60 seconds')
+        ON CONFLICT (source_hash) DO UPDATE SET attempts = login_rate_limits.attempts + 1
+        RETURNING attempts, CEIL(EXTRACT(EPOCH FROM reset_at - CURRENT_TIMESTAMP))::integer
+        """,
+        (source_hash,),
+    ).fetchone()
+    if attempts > LOGIN_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many login attempts",
+            headers={"Retry-After": str(remaining)},
+        )
+
+
+@router.post("/login", responses={429: {"description": "Too many login attempts"}})
+def login(credentials: Credentials, request: Request, response: Response) -> TokenRead:
     key = signing_key()
     with auth_connection() as connection:
+        check_login_limit(connection, request, key)
         row = connection.execute(
             "SELECT id, password_hash FROM users WHERE username = %s",
             (credentials.username.lower(),),

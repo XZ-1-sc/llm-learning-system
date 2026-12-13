@@ -12,6 +12,14 @@ CREATE TABLE IF NOT EXISTS revoked_tokens (
 
 CREATE INDEX IF NOT EXISTS revoked_tokens_expires_at_idx ON revoked_tokens (expires_at);
 
+CREATE TABLE IF NOT EXISTS login_rate_limits (
+    source_hash BYTEA PRIMARY KEY,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    reset_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS login_rate_limits_reset_at_idx ON login_rate_limits (reset_at);
+
 ALTER TABLE learner_profiles
     ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 
