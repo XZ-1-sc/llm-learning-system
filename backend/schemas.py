@@ -83,6 +83,10 @@ class RagTrace(BaseModel):
     failed_stage: str | None = None
 
 
+class RagTraceRead(RagTrace):
+    created_at: datetime
+
+
 class VerifiedRagAnswerRead(RagAnswerRead):
     evidence_quote: str | None = None
     trace: RagTrace

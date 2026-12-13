@@ -1,3 +1,6 @@
+from uuid import UUID
+
+import psycopg
 from fastapi import FastAPI, HTTPException, Path, Query
 from backend.schemas import LearnerProfileCreate, LearnerProfileRead
 from psycopg.rows import dict_row
@@ -7,6 +10,7 @@ from backend.diagnostics import QUESTIONS, grade_diagnostic, recommend_study, re
 from backend.knowledge import build_rag_context, find_knowledge_passages
 from backend.learning_resources import LEARNING_RESOURCES, find_learning_resources
 from backend.rag_answer import RagModelNotConfiguredError, RagModelResponseError, answer_from_knowledge
+from backend.trace_store import get_trace
 from backend.verified_rag import RagRetrievalError, answer_with_verification
 from backend.schemas import (
     DiagnosticResultRead,
@@ -23,6 +27,7 @@ from backend.schemas import (
     RagContextRequest,
     RagQuestion,
     RagTrace,
+    RagTraceRead,
     VerifiedRagAnswerRead,
 )
 
@@ -221,3 +226,14 @@ def answer_verified_question(request: RagQuestion) -> VerifiedRagAnswerRead:
         raise HTTPException(
             status_code=502, detail="RAG model call or response validation failed", headers=headers
         ) from error
+
+
+@app.get("/traces/{trace_id}")
+def read_trace(trace_id: UUID) -> RagTraceRead:
+    try:
+        trace = get_trace(trace_id)
+    except (psycopg.Error, OSError, KeyError) as error:
+        raise HTTPException(status_code=503, detail="Trace storage is unavailable") from error
+    if trace is None:
+        raise HTTPException(status_code=404, detail="Trace not found")
+    return trace
