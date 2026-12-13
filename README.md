@@ -54,7 +54,7 @@
 
 #### 登录限流
 
-已有认证表的项目需重新执行第 4 步的 `auth_schema.sql`，再重启服务。仅 `POST /auth/login` 启用限流。每个来源 IP 从首次通过格式校验的登录请求起，60 秒内最多尝试 10 次，成功和失败都计数。超限时不再校验密码，返回 `429`，响应头 `Retry-After` 给出剩余等待秒数。继续请求不会延长窗口，已有令牌仍可正常使用。
+已有认证表的项目需重新执行第 4 步的 `auth_schema.sql`，再重启服务。`POST /auth/login` 按来源 IP 限流。从首次通过格式校验的登录请求起，60 秒内最多尝试 10 次，成功和失败都计数。超限时不再校验密码，返回 `429`，响应头 `Retry-After` 给出剩余等待秒数。继续请求不会延长窗口，已有令牌仍可正常使用。
 
 各服务进程共用 PostgreSQL 计数，表中只保存来源的带密钥摘要、次数和窗口截止时间。过期记录在后续登录时清理。同一出口 IP 的用户共享额度。来源以服务收到的客户端地址为准；使用反向代理时只信任受控代理提供的地址信息。
 
@@ -95,6 +95,12 @@ Swagger 弹窗的 **Logout** 只让当前页面停止携带令牌，不会自动
 11. 配置模型后，把同一个请求提交到 `POST /rag/answer`。它只将问题和检索片段发给模型，返回答案与实际引用的原文链接。证据不足时返回 `insufficient_evidence`。
 12. 要对照向量检索效果，请先完成下方“生成知识片段向量”，再到 Swagger 中调用 `POST /rag/verified-answer`。只提交问题，例如 `{"question":"Python 列表的 append 方法会直接修改原列表吗？"}`，不需要手写检索词。
 
+### 模型调用限流
+
+已有数据库需重新执行第 4 步的 `auth_schema.sql` 并重启后端。每个账号从首次外部模型调用起，60 秒内最多调用 10 次。`POST /rag/answer` 和 `POST /rag/verified-answer` 共用额度，重新登录不会重置。每次请求模型前由 PostgreSQL 原子计数，调用失败也计数；本地检索、缺少模型配置和被限流拦截的调用不计数。
+
+核验和生成各消耗一次。只剩一次时，核验通过后生成会被拦截，返回 `429` 和剩余等待秒数 `Retry-After`，追踪中 `model_calls` 为 1。计数存储不可用时返回 `503`，不发起该次模型调用。限流只约束在线问答的调用频率，不是费用上限，也不限制本地评测脚本。
+
 ### 模型配置
 
 在本地 `.env` 中填写 `OPENAI_API_KEY` 和 `OPENAI_MODEL`，再重启后端。`OPENAI_BASE_URL` 默认是 `https://api.openai.com/v1`。使用兼容服务时，选择支持 Chat Completions JSON 模式和 `max_completion_tokens` 的模型，并填写该服务的 API 根地址。密钥保存在本地 `.env`。
@@ -111,7 +117,7 @@ Swagger 弹窗的 **Logout** 只让当前页面停止携带令牌，不会自动
 
 #### 查看一次问答的追踪记录
 
-`POST /rag/verified-answer` 处理有效问题后，在正常回答和资料不足的响应中都返回 `trace`。用 `trace.trace_id` 在 Uvicorn 的 INFO 日志中搜索 `rag_trace`；如果接口返回 502 或 503，使用响应头 `X-Trace-ID` 定位失败记录。请求参数校验未通过（422）时不进入问答流程。
+`POST /rag/verified-answer` 处理有效问题后，在正常回答和资料不足的响应中都返回 `trace`。用 `trace.trace_id` 在 Uvicorn 的 INFO 日志中搜索 `rag_trace`；如果问答阶段返回 429、502 或 503，使用响应头 `X-Trace-ID` 定位失败记录。请求参数校验未通过（422）时不进入问答流程。
 
 - `passage_id` 和 `cosine_distance` 表示检索候选及其余弦距离。即使候选被拒绝也保留这两个值，不能把它们当作最终引用。
 - `evidence_sufficient` 为核验结论，未取得有效结论时为 `null`。`outcome` 是整个流程的结果；即使核验通过，生成阶段仍可能拒答。

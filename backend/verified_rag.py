@@ -56,7 +56,7 @@ def answer_with_verification(question: str, user_id: UUID, trace: RagTrace | Non
     try:
         passage = retrieve_candidate(question, trace)
         with measure_stage(trace, "verification"):
-            verdict = judge_evidence(question, passage.text, trace=trace)
+            verdict = judge_evidence(question, passage.text, user_id=user_id, trace=trace)
             trace.evidence_sufficient = verdict.sufficient
         evidence = RagContextRead(
             status="ready" if verdict.sufficient else "insufficient_evidence",
@@ -65,7 +65,7 @@ def answer_with_verification(question: str, user_id: UUID, trace: RagTrace | Non
             citations=[RagCitation(passage_id=passage.id, source=passage.source)] if verdict.sufficient else [],
         )
         with measure_stage(trace, "generation") if verdict.sufficient else nullcontext():
-            result = answer_from_context(evidence, trace=trace)
+            result = answer_from_context(evidence, user_id=user_id, trace=trace)
         trace.outcome = result.status
     finally:
         trace.total_ms = round((perf_counter() - started) * 1000, 3)

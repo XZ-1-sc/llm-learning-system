@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS login_rate_limits (
 
 CREATE INDEX IF NOT EXISTS login_rate_limits_reset_at_idx ON login_rate_limits (reset_at);
 
+CREATE TABLE IF NOT EXISTS model_rate_limits (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    calls INTEGER NOT NULL CHECK (calls > 0),
+    reset_at TIMESTAMPTZ NOT NULL
+);
+
 ALTER TABLE learner_profiles
     ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 
