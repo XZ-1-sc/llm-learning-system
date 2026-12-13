@@ -49,12 +49,21 @@
 9. 使用 `GET /knowledge/search?q=append` 检索知识片段。结果包含片段编号、正文和官方来源。直接匹配没有结果时，检索器会尝试改写已登记的常见说法，例如将“列表尾部”转换为“列表末尾”。
 10. 使用 `POST /rag/context` 预览 RAG 上下文，例如提交 `{"question":"append 会修改原列表吗？","search_query":"append 列表"}`。返回带片段编号的 `context` 和 `citations`，供后续生成使用。找不到片段时返回 `insufficient_evidence`，正文和引用均为空。
 11. 配置模型后，把同一个请求提交到 `POST /rag/answer`。它只将问题和检索片段发给模型，返回答案与实际引用的原文链接。证据不足时返回 `insufficient_evidence`。
+12. 要对照向量检索效果，请先完成下方“生成知识片段向量”，再到 Swagger 中调用 `POST /rag/verified-answer`。只提交问题，例如 `{"question":"Python 列表的 append 方法会直接修改原列表吗？"}`，不需要手写检索词。
 
 ### 模型配置
 
 在本地 `.env` 中填写 `OPENAI_API_KEY` 和 `OPENAI_MODEL`，再重启后端。`OPENAI_BASE_URL` 默认是 `https://api.openai.com/v1`。使用兼容服务时，选择支持 Chat Completions JSON 模式和 `max_completion_tokens` 的模型，并填写该服务的 API 根地址。密钥保存在本地 `.env`。
 
 `/rag/answer` 找不到片段时不会请求模型。有片段但未配置模型时返回 `503`，模型请求失败或返回了无效引用时返回 `502`。
+
+### 带证据核验的问答
+
+`POST /rag/verified-answer` 使用本地 E5 编码问题，从 PostgreSQL 中检索同一模型版本下最相近的一个片段。第一次模型请求只核验问题与候选正文；程序检查引文逐字出现在原文中，再将问题、片段编号和这段引文交给模型生成答案。每个问题最多发起两次外部模型请求，可能产生费用。该接口不改变原有关键词问答。
+
+- 回答成功：`status` 为 `answered`，`citations` 提供来源，`evidence_quote` 返回送入生成模型的原文。引文核验不保证最终答案完全正确。
+- 依据不足：`status` 为 `insufficient_evidence`，引用为空，`evidence_quote` 为 `null`。核验不通过时不调用生成模型。可用“Python 列表末尾追加一个对象的均摊时间复杂度是多少？”测试这一分支。
+- 依赖故障：检索不可用、未生成对应版本的索引或未配置模型时返回 `503`。外部模型调用失败、引文无法在原文找到或生成结果引用未知片段时返回 `502`，不把错误算作资料不足。
 
 ### 离线检索评测
 
@@ -77,7 +86,7 @@
 
 首次运行会下载约 470 MB 的模型权重，缓存在 `tmp/embeddings`。嵌入计算在本机完成。索引脚本使用 Multilingual E5 Small 生成 384 维向量，按模型版本和片段编号更新现有记录。
 
-E5 对资料加 `passage:` 前缀，对用户问题加 `query:` 前缀，但两者都由同一个模型编码，才能比较向量距离。当前知识检索接口仍使用关键词，向量索引可独立验证。
+E5 对资料加 `passage:` 前缀，对用户问题加 `query:` 前缀，但两者都由同一个模型编码，才能比较向量距离。`/knowledge/search` 和 `/rag/answer` 仍使用关键词，`/rag/verified-answer` 使用向量索引。
 
 ### 对比关键词与向量检索
 

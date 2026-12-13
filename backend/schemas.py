@@ -44,8 +44,11 @@ class KnowledgePassageRead(BaseModel):
     source: LearningResourceRead
 
 
-class RagContextRequest(BaseModel):
+class RagQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=500, pattern=r"\S")
+
+
+class RagContextRequest(RagQuestion):
     search_query: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
 
@@ -65,6 +68,10 @@ class RagAnswerRead(BaseModel):
     status: Literal["answered", "insufficient_evidence"]
     answer: str
     citations: list[RagCitation]
+
+
+class VerifiedRagAnswerRead(RagAnswerRead):
+    evidence_quote: str | None = None
 
 
 class LearningPlanStep(BaseModel):

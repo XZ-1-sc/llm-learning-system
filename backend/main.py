@@ -7,6 +7,7 @@ from backend.diagnostics import QUESTIONS, grade_diagnostic, recommend_study, re
 from backend.knowledge import build_rag_context, find_knowledge_passages
 from backend.learning_resources import LEARNING_RESOURCES, find_learning_resources
 from backend.rag_answer import RagModelNotConfiguredError, RagModelResponseError, answer_from_knowledge
+from backend.verified_rag import RagRetrievalError, answer_with_verification
 from backend.schemas import (
     DiagnosticResultRead,
     DiagnosticSubmission,
@@ -20,6 +21,8 @@ from backend.schemas import (
     RagAnswerRead,
     RagContextRead,
     RagContextRequest,
+    RagQuestion,
+    VerifiedRagAnswerRead,
 )
 
 app = FastAPI(title="RAG个性化学习系统")
@@ -197,6 +200,18 @@ def preview_rag_context(request: RagContextRequest) -> RagContextRead:
 def answer_question(request: RagContextRequest) -> RagAnswerRead:
     try:
         return answer_from_knowledge(request.question, request.search_query)
+    except RagModelNotConfiguredError as error:
+        raise HTTPException(status_code=503, detail="RAG model is not configured") from error
+    except RagModelResponseError as error:
+        raise HTTPException(status_code=502, detail="RAG model call or response validation failed") from error
+
+
+@app.post("/rag/verified-answer")
+def answer_verified_question(request: RagQuestion) -> VerifiedRagAnswerRead:
+    try:
+        return answer_with_verification(request.question)
+    except RagRetrievalError as error:
+        raise HTTPException(status_code=503, detail="RAG vector retrieval is unavailable") from error
     except RagModelNotConfiguredError as error:
         raise HTTPException(status_code=503, detail="RAG model is not configured") from error
     except RagModelResponseError as error:
