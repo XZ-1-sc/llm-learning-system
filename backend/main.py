@@ -22,6 +22,7 @@ from backend.schemas import (
     RagContextRead,
     RagContextRequest,
     RagQuestion,
+    RagTrace,
     VerifiedRagAnswerRead,
 )
 
@@ -208,11 +209,15 @@ def answer_question(request: RagContextRequest) -> RagAnswerRead:
 
 @app.post("/rag/verified-answer")
 def answer_verified_question(request: RagQuestion) -> VerifiedRagAnswerRead:
+    trace = RagTrace()
+    headers = {"X-Trace-ID": trace.trace_id}
     try:
-        return answer_with_verification(request.question)
+        return answer_with_verification(request.question, trace=trace)
     except RagRetrievalError as error:
-        raise HTTPException(status_code=503, detail="RAG vector retrieval is unavailable") from error
+        raise HTTPException(status_code=503, detail="RAG vector retrieval is unavailable", headers=headers) from error
     except RagModelNotConfiguredError as error:
-        raise HTTPException(status_code=503, detail="RAG model is not configured") from error
+        raise HTTPException(status_code=503, detail="RAG model is not configured", headers=headers) from error
     except RagModelResponseError as error:
-        raise HTTPException(status_code=502, detail="RAG model call or response validation failed") from error
+        raise HTTPException(
+            status_code=502, detail="RAG model call or response validation failed", headers=headers
+        ) from error

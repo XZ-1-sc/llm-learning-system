@@ -1,6 +1,7 @@
 from typing import Literal
 from pydantic import BaseModel,Field
 from datetime import datetime
+from uuid import uuid4
 
 
 class LearnerProfileCreate(BaseModel):
@@ -70,8 +71,21 @@ class RagAnswerRead(BaseModel):
     citations: list[RagCitation]
 
 
+class RagTrace(BaseModel):
+    trace_id: str = Field(default_factory=lambda: uuid4().hex)
+    passage_id: str | None = None
+    cosine_distance: float | None = None
+    evidence_sufficient: bool | None = None
+    model_calls: int = 0
+    stage_ms: dict[str, float] = Field(default_factory=dict)
+    total_ms: float = 0.0
+    outcome: Literal["answered", "insufficient_evidence", "error"] = "error"
+    failed_stage: str | None = None
+
+
 class VerifiedRagAnswerRead(RagAnswerRead):
     evidence_quote: str | None = None
+    trace: RagTrace
 
 
 class LearningPlanStep(BaseModel):
