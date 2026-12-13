@@ -13,7 +13,11 @@
    & .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
    ```
 
-2. 如果根目录没有 `.env`，将 `.env.example` 复制为 `.env`，填写自己的 `POSTGRES_PASSWORD`。已有 `.env` 时保留原文件。
+2. 如果根目录没有 `.env`，将 `.env.example` 复制为 `.env`，填写自己的 `POSTGRES_PASSWORD`。已有 `.env` 时保留原文件。认证需要独立的 `JWT_SECRET`，不要复用数据库密码或模型密钥，也不要将密钥提交到 Git。可以把安全生成的随机密钥保存在本地 `.env`，或在启动后端的 PowerShell 中执行下面一行，仅给当前会话配置临时密钥（重新生成会使旧令牌失效）：
+
+   ```powershell
+   $env:JWT_SECRET = & .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
 
 3. 启动数据库。
 
@@ -21,7 +25,7 @@
    docker compose up -d db
    ```
 
-4. 数据库就绪后，依次创建画像表、诊断结果表，启用 pgvector，再创建知识片段向量表和追踪表。逐条执行，确认前一条成功再执行下一条。前两张表已存在时可跳过对应命令，后三个脚本可重复运行。
+4. 数据库就绪后，依次创建画像表、诊断结果表，启用 pgvector，再创建知识片段向量表、追踪表，最后执行账号迁移。前两张表已存在时可跳过对应命令，其余脚本可重复运行。已有追踪表的项目只需补跑最后一条。
 
    ```powershell
    Get-Content -Raw -Encoding UTF8 .\backend\schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
@@ -29,6 +33,7 @@
    Get-Content -Raw -Encoding UTF8 .\backend\enable_pgvector.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    Get-Content -Raw -Encoding UTF8 .\backend\knowledge_embeddings_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    Get-Content -Raw -Encoding UTF8 .\backend\rag_traces_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
+   Get-Content -Raw -Encoding UTF8 .\backend\auth_schema.sql | docker compose exec -T db psql -U llm_user -d llm_learning -v ON_ERROR_STOP=1 --single-transaction -f -
    ```
 
 5. 启动后端。
@@ -37,7 +42,17 @@
    & .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
    ```
 
-打开 [健康检查](http://127.0.0.1:8001/health)，预期返回 `{"status":"ok"}`。在 [接口文档](http://127.0.0.1:8001/docs) 中可按以下顺序验证学情诊断流程。
+打开 [健康检查](http://127.0.0.1:8001/health)，预期返回 `{"status":"ok"}`。
+
+### 注册和登录
+
+在 [接口文档](http://127.0.0.1:8001/docs) 中，先调用 `POST /auth/register`，再用同一组 JSON 字段 `username` 和 `password` 调用 `POST /auth/login`。用户名为 3–32 位英文字母、数字或下划线，不区分大小写；密码为 12–128 个字符，不能全为空白。数据库只保存 Argon2id 哈希。
+
+复制登录返回的 `access_token`，点 Swagger 的 **Authorize**，只粘贴令牌，再访问 `GET /auth/me` 核对账号。其他客户端需要发送 `Authorization: Bearer <access_token>`。JWT 有效期为 30 分钟，过期后重新登录。未配置至少 32 字节的签名密钥或认证数据库不可用时返回 `503`。
+
+画像、诊断提交及记录、推荐、学习计划、两种模型问答和追踪查询需要登录。未登录或令牌无效返回 `401`，重复注册返回 `409`。记录按令牌中的用户身份隔离；其他账号的记录和迁移前没有归属的旧记录一律返回 `404`。健康检查、公开题目、学习资料、知识检索和上下文预览无需登录。
+
+### 验证学习流程
 
 1. 使用 `POST /profiles` 创建画像，记下返回的画像编号。
 2. 使用 `GET /diagnostics/questions` 获取题目和选项。
@@ -77,13 +92,13 @@
 
 问答流程结束后，服务用独立事务将追踪元数据写入 PostgreSQL 的 `rag_traces` 表，包括正常回答、资料不足和执行出错的记录。`trace_id` 是唯一标识，重复写入保留第一条记录。`created_at` 为写入时间，`total_ms` 不含保存追踪记录的耗时。追踪表和追踪日志都不包含问题、答案、引文或密钥。
 
-已有数据库只需补跑第 4 步的 `rag_traces_schema.sql`。若追踪写入失败，原问答结果或错误码不变，服务日志会输出 `rag_trace_save_failed` 和追踪编号，记录不会自动补写。
+若追踪写入失败，原问答结果或错误码不变，服务日志会输出 `rag_trace_save_failed` 和追踪编号，记录不会自动补写。
 
 #### 按编号查询历史追踪
 
 在 Swagger 中打开 `GET /traces/{trace_id}`，点击 **Try it out**，填入核验问答返回的 `trace.trace_id` 或错误响应头 `X-Trace-ID`，再点击 **Execute**。UUID 可带或不带连字符，响应中的编号统一为 32 位小写十六进制。
 
-查询成功时返回原追踪字段及写入时间 `created_at`，不重新检索或调用模型。编号合法但未找到记录时返回 `404`，编号格式错误时返回 `422`，数据库不可用时返回 `503`。当前接口没有用户身份校验，限本地开发使用，追踪编号不能替代授权。
+查询成功时返回原追踪字段及写入时间 `created_at`，不重新检索或调用模型。编号合法但未找到自己的记录时返回 `404`，编号格式错误时返回 `422`，数据库不可用时返回 `503`。追踪表保存所属账号的内部编号用于权限校验，不在查询响应中返回该字段。
 
 ### 离线检索评测
 

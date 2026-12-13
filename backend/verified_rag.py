@@ -2,6 +2,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from time import perf_counter
+from uuid import UUID
 
 import psycopg
 
@@ -49,7 +50,7 @@ def retrieve_candidate(question: str, trace: RagTrace) -> KnowledgePassageRead:
         raise RagRetrievalError from error
 
 
-def answer_with_verification(question: str, trace: RagTrace | None = None) -> VerifiedRagAnswerRead:
+def answer_with_verification(question: str, user_id: UUID, trace: RagTrace | None = None) -> VerifiedRagAnswerRead:
     trace = trace or RagTrace()
     started = perf_counter()
     try:
@@ -71,7 +72,7 @@ def answer_with_verification(question: str, trace: RagTrace | None = None) -> Ve
         logger = logging.getLogger("uvicorn.error")
         logger.info("rag_trace %s", trace.model_dump_json())
         try:
-            save_trace(trace)
+            save_trace(trace, user_id)
         except (psycopg.Error, OSError, KeyError, ValueError) as error:
             logger.warning("rag_trace_save_failed trace_id=%s error=%s", trace.trace_id, type(error).__name__)
     return VerifiedRagAnswerRead(

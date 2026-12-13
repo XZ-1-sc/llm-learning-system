@@ -1,7 +1,11 @@
 from uuid import UUID
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Path, Query
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from backend.auth import CurrentUser, current_user, router as auth_router
 from backend.schemas import LearnerProfileCreate, LearnerProfileRead
 from psycopg.rows import dict_row
 from backend.database import get_connection
@@ -32,25 +36,34 @@ from backend.schemas import (
 )
 
 app = FastAPI(title="RAG个性化学习系统")
+app.include_router(auth_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, error: RequestValidationError):
+    if request.url.path.startswith("/auth/"):
+        return JSONResponse(status_code=422, content={"detail": "Invalid username or password format"})
+    return await request_validation_exception_handler(request, error)
 
 @app.get("/health")
 def health_check() ->dict[str, str]:
     return {"status": "ok"}
 
 @app.post("/profiles",status_code=201)
-def create_profile(profile: LearnerProfileCreate) -> LearnerProfileRead:
+def create_profile(profile: LearnerProfileCreate, user: CurrentUser) -> LearnerProfileRead:
     with get_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cursor:
             cursor.execute(
                 """
                 INSERT INTO learner_profiles (
-                    python_level, ai_level, learning_goal, weekly_hours
+                    user_id, python_level, ai_level, learning_goal, weekly_hours
                 )
-                VALUES (%s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s)
                 RETURNING id, python_level, ai_level, learning_goal,
                           weekly_hours, created_at
                 """,
                 (
+                    user.id,
                     profile.python_level,
                     profile.ai_level,
                     profile.learning_goal,
@@ -60,7 +73,7 @@ def create_profile(profile: LearnerProfileCreate) -> LearnerProfileRead:
             return LearnerProfileRead.model_validate(cursor.fetchone())
 
 @app.get("/profiles/{profile_id}")
-def read_profile(profile_id: int = Path(gt=0)) -> LearnerProfileRead:
+def read_profile(user: CurrentUser, profile_id: int = Path(gt=0)) -> LearnerProfileRead:
     with get_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cursor:
             cursor.execute(
@@ -68,9 +81,9 @@ def read_profile(profile_id: int = Path(gt=0)) -> LearnerProfileRead:
                 SELECT id, python_level, ai_level, learning_goal,
                        weekly_hours, created_at
                 FROM learner_profiles
-                WHERE id = %s
+                WHERE id = %s AND user_id = %s
                 """,
-                (profile_id,),
+                (profile_id, user.id),
             )
             row = cursor.fetchone()
 
@@ -92,7 +105,7 @@ def list_diagnostic_questions():
     ]
 
 @app.post("/diagnostics")
-def submit_diagnostic(submission: DiagnosticSubmission):
+def submit_diagnostic(submission: DiagnosticSubmission, user: CurrentUser):
     try:
         result = grade_diagnostic(submission.answers)
     except ValueError as error:
@@ -107,7 +120,7 @@ def submit_diagnostic(submission: DiagnosticSubmission):
                 )
                 SELECT id, %s, %s, %s::text[]
                 FROM learner_profiles
-                WHERE id = %s
+                WHERE id = %s AND user_id = %s
                 RETURNING id
                 """,
                 (
@@ -115,6 +128,7 @@ def submit_diagnostic(submission: DiagnosticSubmission):
                     result["total"],
                     result["incorrect_question_ids"],
                     submission.profile_id,
+                    user.id,
                 ),
             )
             saved = cursor.fetchone()
@@ -126,16 +140,18 @@ def submit_diagnostic(submission: DiagnosticSubmission):
 
 
 @app.get("/diagnostics/{diagnostic_id}")
-def read_diagnostic(diagnostic_id: int = Path(gt=0)) -> DiagnosticResultRead:
+def read_diagnostic(user: CurrentUser, diagnostic_id: int = Path(gt=0)) -> DiagnosticResultRead:
     with get_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cursor:
             cursor.execute(
                 """
-                SELECT id, profile_id, score, total, incorrect_question_ids, created_at
-                FROM diagnostic_results
-                WHERE id = %s
+                SELECT result.id, result.profile_id, result.score, result.total,
+                       result.incorrect_question_ids, result.created_at
+                FROM diagnostic_results AS result
+                JOIN learner_profiles AS profile ON profile.id = result.profile_id
+                WHERE result.id = %s AND profile.user_id = %s
                 """,
-                (diagnostic_id,),
+                (diagnostic_id, user.id),
             )
             row = cursor.fetchone()
 
@@ -146,15 +162,15 @@ def read_diagnostic(diagnostic_id: int = Path(gt=0)) -> DiagnosticResultRead:
 
 
 @app.get("/diagnostics/{diagnostic_id}/recommendations")
-def read_study_recommendations(diagnostic_id: int = Path(gt=0)) -> list[str]:
-    result = read_diagnostic(diagnostic_id)
+def read_study_recommendations(user: CurrentUser, diagnostic_id: int = Path(gt=0)) -> list[str]:
+    result = read_diagnostic(user, diagnostic_id)
     return recommend_study(result.incorrect_question_ids)
 
 
 @app.get("/diagnostics/{diagnostic_id}/learning-plan")
-def read_learning_plan(diagnostic_id: int = Path(gt=0)) -> LearningPlanRead:
-    result = read_diagnostic(diagnostic_id)
-    profile = read_profile(result.profile_id)
+def read_learning_plan(user: CurrentUser, diagnostic_id: int = Path(gt=0)) -> LearningPlanRead:
+    result = read_diagnostic(user, diagnostic_id)
+    profile = read_profile(user, result.profile_id)
     tasks = recommend_study_tasks(result.incorrect_question_ids)
     minutes_per_step = min(30, profile.weekly_hours * 60 // len(tasks))
 
@@ -202,7 +218,7 @@ def preview_rag_context(request: RagContextRequest) -> RagContextRead:
     return build_rag_context(request.question, request.search_query)
 
 
-@app.post("/rag/answer")
+@app.post("/rag/answer", dependencies=[Depends(current_user)])
 def answer_question(request: RagContextRequest) -> RagAnswerRead:
     try:
         return answer_from_knowledge(request.question, request.search_query)
@@ -213,11 +229,11 @@ def answer_question(request: RagContextRequest) -> RagAnswerRead:
 
 
 @app.post("/rag/verified-answer")
-def answer_verified_question(request: RagQuestion) -> VerifiedRagAnswerRead:
+def answer_verified_question(request: RagQuestion, user: CurrentUser) -> VerifiedRagAnswerRead:
     trace = RagTrace()
     headers = {"X-Trace-ID": trace.trace_id}
     try:
-        return answer_with_verification(request.question, trace=trace)
+        return answer_with_verification(request.question, user.id, trace=trace)
     except RagRetrievalError as error:
         raise HTTPException(status_code=503, detail="RAG vector retrieval is unavailable", headers=headers) from error
     except RagModelNotConfiguredError as error:
@@ -229,9 +245,9 @@ def answer_verified_question(request: RagQuestion) -> VerifiedRagAnswerRead:
 
 
 @app.get("/traces/{trace_id}")
-def read_trace(trace_id: UUID) -> RagTraceRead:
+def read_trace(trace_id: UUID, user: CurrentUser) -> RagTraceRead:
     try:
-        trace = get_trace(trace_id)
+        trace = get_trace(trace_id, user.id)
     except (psycopg.Error, OSError, KeyError) as error:
         raise HTTPException(status_code=503, detail="Trace storage is unavailable") from error
     if trace is None:
