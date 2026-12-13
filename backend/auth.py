@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 import psycopg
@@ -37,6 +37,12 @@ class UserRead(BaseModel):
 class TokenRead(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class ActiveSession(BaseModel):
+    user: UserRead
+    token_id: UUID
+    expires_at: datetime
 
 
 def signing_key() -> str:
@@ -92,7 +98,13 @@ def login(credentials: Credentials, response: Response) -> TokenRead:
         raise HTTPException(status_code=401, detail="Invalid username or password")
     now = datetime.now(timezone.utc)
     token = jwt.encode(
-        {"sub": str(row[0]), "iss": ISSUER, "iat": now, "exp": now + timedelta(minutes=30)},
+        {
+            "sub": str(row[0]),
+            "jti": str(uuid4()),
+            "iss": ISSUER,
+            "iat": now,
+            "exp": now + timedelta(minutes=30),
+        },
         key,
         algorithm="HS256",
     )
@@ -100,7 +112,7 @@ def login(credentials: Credentials, response: Response) -> TokenRead:
     return TokenRead(access_token=token)
 
 
-def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> UserRead:
+def current_session(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> ActiveSession:
     unauthorized = HTTPException(
         status_code=401, detail="Invalid or missing access token", headers={"WWW-Authenticate": "Bearer"}
     )
@@ -109,16 +121,49 @@ def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Dep
     try:
         claims = jwt.decode(
             credentials.credentials, signing_key(), algorithms=["HS256"],
-            issuer=ISSUER, options={"require": ["sub", "iat", "exp"]},
+            issuer=ISSUER, options={"require": ["sub", "jti", "iat", "exp"]},
         )
         user_id = UUID(claims["sub"])
-    except (jwt.InvalidTokenError, ValueError):
+        token_id = UUID(claims["jti"])
+        expires_at = datetime.fromtimestamp(claims["exp"], tz=timezone.utc)
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError, OSError):
         raise unauthorized from None
     with auth_connection() as connection:
-        row = connection.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
+        row = connection.execute(
+            """
+            SELECT username FROM users
+            WHERE id = %s AND NOT EXISTS (
+                SELECT 1 FROM revoked_tokens WHERE token_id = %s
+            )
+            """,
+            (user_id, token_id),
+        ).fetchone()
     if row is None:
         raise unauthorized
-    return UserRead(id=user_id, username=row[0])
+    return ActiveSession(
+        user=UserRead(id=user_id, username=row[0]), token_id=token_id, expires_at=expires_at
+    )
+
+
+CurrentSession = Annotated[ActiveSession, Depends(current_session)]
+
+
+@router.post("/logout", status_code=204)
+def logout(session: CurrentSession) -> Response:
+    with auth_connection() as connection:
+        connection.execute("DELETE FROM revoked_tokens WHERE expires_at <= CURRENT_TIMESTAMP")
+        connection.execute(
+            """
+            INSERT INTO revoked_tokens (token_id, expires_at) VALUES (%s, %s)
+            ON CONFLICT (token_id) DO NOTHING
+            """,
+            (session.token_id, session.expires_at),
+        )
+    return Response(status_code=204)
+
+
+def current_user(session: CurrentSession) -> UserRead:
+    return session.user
 
 
 CurrentUser = Annotated[UserRead, Depends(current_user)]
