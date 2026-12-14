@@ -2,8 +2,10 @@ import logging
 from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 
 from backend.database import get_connection
+from backend.schemas import ModelUsageRead
 
 
 def token_counts(usage: object) -> tuple[int, int] | tuple[None, None]:
@@ -36,3 +38,21 @@ def save_model_usage(user_id: UUID, model: str, stage: str, trace_id: str | None
         logging.getLogger("uvicorn.error").warning(
             "model_usage_save_failed trace_id=%s stage=%s error=%s", trace_id, stage, type(error).__name__
         )
+
+
+def get_model_usage(user_id: UUID) -> ModelUsageRead:
+    with get_connection() as connection:
+        with connection.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """
+                SELECT COUNT(*) AS model_calls,
+                       COUNT(*) - COUNT(total_tokens) AS unknown_calls,
+                       CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(prompt_tokens) END AS prompt_tokens,
+                       CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(completion_tokens) END AS completion_tokens,
+                       CASE WHEN COUNT(*) = 0 THEN 0 ELSE SUM(total_tokens) END AS total_tokens
+                FROM model_token_usage
+                WHERE user_id = %s
+                """,
+                (user_id,),
+            )
+            return ModelUsageRead.model_validate(cursor.fetchone())

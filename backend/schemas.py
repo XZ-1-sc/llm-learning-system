@@ -71,6 +71,14 @@ class RagAnswerRead(BaseModel):
     citations: list[RagCitation]
 
 
+class ModelUsageRead(BaseModel):
+    model_calls: int
+    unknown_calls: int
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    total_tokens: int | None
+
+
 class RagTrace(BaseModel):
     trace_id: str = Field(default_factory=lambda: uuid4().hex)
     passage_id: str | None = None

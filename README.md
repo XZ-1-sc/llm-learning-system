@@ -50,7 +50,7 @@
 
 复制登录返回的 `access_token`，点 Swagger 的 **Authorize**，只粘贴令牌，再访问 `GET /auth/me` 核对账号。其他客户端需要发送 `Authorization: Bearer <access_token>`。JWT 有效期为 30 分钟，过期后重新登录。未配置至少 32 字节的签名密钥或认证数据库不可用时返回 `503`。
 
-画像、诊断提交及记录、推荐、学习计划、两种模型问答和追踪查询需要登录。未登录或令牌无效返回 `401`，重复注册返回 `409`。记录按令牌中的用户身份隔离；其他账号的记录和迁移前没有归属的旧记录一律返回 `404`。健康检查、公开题目、学习资料、知识检索和上下文预览无需登录。
+画像、诊断提交及记录、推荐、学习计划、两种模型问答、个人用量和追踪查询需要登录。未登录或令牌无效返回 `401`，重复注册返回 `409`。记录按令牌中的用户身份隔离；其他账号的记录和迁移前没有归属的旧记录一律返回 `404`。健康检查、公开题目、学习资料、知识检索和上下文预览无需登录。
 
 #### 登录限流
 
@@ -106,6 +106,26 @@ Swagger 弹窗的 **Logout** 只让当前页面停止携带令牌，不会自动
 已有数据库需重新执行第 4 步的 `auth_schema.sql` 并重启后端。两种在线问答每发起一次外部模型调用，就在 `model_token_usage` 表中记录一行。关键词问答只有生成阶段，`trace_id` 为空；核验问答的核验和生成分别记为 `verification` 和 `generation`，共用同一个 `trace_id`。本地检索、被限流拦截的调用和本地评测脚本不记入账号用量。
 
 输入和输出取自 [Chat Completions 响应](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) 的 `usage.prompt_tokens`、`usage.completion_tokens`，数据库相加得到 `total_tokens`。即使答案校验失败，仍记录已返回的用量。超时、缺少输入或输出、计数无效或服务商返回的总数与两项之和不符时，三项都记为 `NULL`（未知），不是零。用量表不保存问题、答案或密钥。写入失败时保留原问答结果，日志记录 `model_usage_save_failed`，不自动补写。
+
+#### 查询个人累计用量
+
+在 Swagger 中登录并授权后，执行 `GET /model-usage/me`，无需填写账号 ID。接口只汇总当前账号已保存的全部用量记录，不调用模型，也不消耗额度。未登录或令牌失效返回 `401`，数据库不可用返回 `503`。
+
+例如，核验和生成分别消耗 150、200 个 Token，另一次调用用量未知，可能返回：
+
+```json
+{
+  "model_calls": 3,
+  "unknown_calls": 1,
+  "prompt_tokens": 280,
+  "completion_tokens": 70,
+  "total_tokens": 350
+}
+```
+
+`model_calls` 是调用次数，不是提问次数。`unknown_calls` 是其中用量未知的次数。输入、输出和总 Token 数只累加已知用量，未知次数大于零时总数不代表完整消耗。没有调用记录时五项均为 0；有记录但用量全部未知时，三个 Token 字段均为 `null`。
+
+#### 在数据库中核对分项
 
 在本地 PostgreSQL 中将下面的示例 UUID 换成 `GET /auth/me` 返回的 `id`，按配置的模型和阶段汇总。三个求和字段仅统计已知用量，`unknown_calls` 是用量未知的调用次数。
 
