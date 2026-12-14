@@ -26,6 +26,21 @@ CREATE TABLE IF NOT EXISTS model_rate_limits (
     reset_at TIMESTAMPTZ NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS model_token_usage (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    trace_id UUID,
+    stage TEXT NOT NULL CHECK (stage IN ('verification', 'generation')),
+    model TEXT NOT NULL,
+    prompt_tokens INTEGER CHECK (prompt_tokens >= 0),
+    completion_tokens INTEGER CHECK (completion_tokens >= 0),
+    total_tokens BIGINT GENERATED ALWAYS AS (prompt_tokens::bigint + completion_tokens) STORED,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CHECK ((prompt_tokens IS NULL) = (completion_tokens IS NULL))
+);
+
+CREATE INDEX IF NOT EXISTS model_token_usage_user_time_idx ON model_token_usage (user_id, created_at);
+
 ALTER TABLE learner_profiles
     ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES users(id) ON DELETE CASCADE;
 

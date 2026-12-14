@@ -8,6 +8,7 @@ from pydantic import BaseModel, StrictBool
 
 from backend.knowledge import build_rag_context
 from backend.model_limits import reserve_model_call
+from backend.model_usage import save_model_usage
 from backend.schemas import RagAnswerRead, RagContextRead, RagTrace
 
 
@@ -26,7 +27,12 @@ class RagModelReply(BaseModel):
 
 
 def request_json_completion(
-    system_prompt: str, inputs: dict[str, str], *, user_id: UUID | None, trace: RagTrace | None = None
+    system_prompt: str,
+    inputs: dict[str, str],
+    *,
+    stage: Literal["verification", "generation"],
+    user_id: UUID | None,
+    trace: RagTrace | None = None,
 ) -> str:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     model = os.getenv("OPENAI_MODEL", "").strip()
@@ -58,8 +64,17 @@ def request_json_completion(
             reserve_model_call(user_id)
         if trace is not None:
             trace.model_calls += 1
-        with urlopen(request, timeout=15) as response:
-            choice = json.load(response)["choices"][0]
+        usage = None
+        try:
+            with urlopen(request, timeout=15) as response:
+                result = json.load(response)
+            if not isinstance(result, dict):
+                raise RagModelResponseError
+            usage = result.get("usage")
+            choice = result["choices"][0]
+        finally:
+            if user_id is not None:
+                save_model_usage(user_id, model, stage, trace.trace_id if trace else None, usage)
         if choice["finish_reason"] != "stop":
             raise RagModelResponseError
         return choice["message"]["content"]
@@ -82,6 +97,7 @@ def judge_evidence(
         "只输出 JSON 对象。充分时 sufficient 为 true，quote 是从片段逐字复制的连续原文，"
         "必须能支持判断，不加省略号；不足时 sufficient 为 false，quote 为空字符串。",
         {"question": question, "passage": passage},
+        stage="verification",
         user_id=user_id,
         trace=trace,
     )
@@ -105,6 +121,7 @@ def request_model_reply(evidence: RagContextRead, *, user_id: UUID | None, trace
         "passage_ids 只列出实际使用的片段编号。不要在答案中生成来源链接。"
         "证据不足时 status 为 insufficient_evidence，answer 为空字符串，passage_ids 为空列表。",
         {"question": evidence.question, "context": evidence.context},
+        stage="generation",
         user_id=user_id,
         trace=trace,
     )

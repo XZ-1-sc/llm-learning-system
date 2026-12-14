@@ -101,6 +101,23 @@ Swagger 弹窗的 **Logout** 只让当前页面停止携带令牌，不会自动
 
 核验和生成各消耗一次。只剩一次时，核验通过后生成会被拦截，返回 `429` 和剩余等待秒数 `Retry-After`，追踪中 `model_calls` 为 1。计数存储不可用时返回 `503`，不发起该次模型调用。限流只约束在线问答的调用频率，不是费用上限，也不限制本地评测脚本。
 
+### Token 用量统计
+
+已有数据库需重新执行第 4 步的 `auth_schema.sql` 并重启后端。两种在线问答每发起一次外部模型调用，就在 `model_token_usage` 表中记录一行。关键词问答只有生成阶段，`trace_id` 为空；核验问答的核验和生成分别记为 `verification` 和 `generation`，共用同一个 `trace_id`。本地检索、被限流拦截的调用和本地评测脚本不记入账号用量。
+
+输入和输出取自 [Chat Completions 响应](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/) 的 `usage.prompt_tokens`、`usage.completion_tokens`，数据库相加得到 `total_tokens`。即使答案校验失败，仍记录已返回的用量。超时、缺少输入或输出、计数无效或服务商返回的总数与两项之和不符时，三项都记为 `NULL`（未知），不是零。用量表不保存问题、答案或密钥。写入失败时保留原问答结果，日志记录 `model_usage_save_failed`，不自动补写。
+
+在本地 PostgreSQL 中将下面的示例 UUID 换成 `GET /auth/me` 返回的 `id`，按配置的模型和阶段汇总。三个求和字段仅统计已知用量，`unknown_calls` 是用量未知的调用次数。
+
+```sql
+SELECT model, stage, COUNT(*) AS calls, COUNT(*) - COUNT(total_tokens) AS unknown_calls,
+       SUM(prompt_tokens) AS known_input, SUM(completion_tokens) AS known_output,
+       SUM(total_tokens) AS known_total
+FROM model_token_usage
+WHERE user_id = '00000000-0000-0000-0000-000000000000'
+GROUP BY model, stage;
+```
+
 ### 模型配置
 
 在本地 `.env` 中填写 `OPENAI_API_KEY` 和 `OPENAI_MODEL`，再重启后端。`OPENAI_BASE_URL` 默认是 `https://api.openai.com/v1`。使用兼容服务时，选择支持 Chat Completions JSON 模式和 `max_completion_tokens` 的模型，并填写该服务的 API 根地址。密钥保存在本地 `.env`。
