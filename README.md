@@ -125,6 +125,19 @@ Swagger 弹窗的 **Logout** 只让当前页面停止携带令牌，不会自动
 
 `model_calls` 是调用次数，不是提问次数。`unknown_calls` 是其中用量未知的次数。输入、输出和总 Token 数只累加已知用量，未知次数大于零时总数不代表完整消耗。没有调用记录时五项均为 0；有记录但用量全部未知时，三个 Token 字段均为 `null`。
 
+#### 按模型和执行阶段查询个人用量
+
+授权后执行 `GET /model-usage/me/breakdown`。接口只读取当前账号的历史用量，不调用模型。每个实际出现的 `model` 和 `stage` 组合返回一行，按模型名排序，同一模型先列核验（`verification`），再列生成（`generation`）。没有记录时返回 `[]`，不补零行。
+
+例如，上面的三次调用来自同一模型，未知用量发生在生成阶段，分项结果为：
+
+| model | stage | model_calls | unknown_calls | prompt_tokens | completion_tokens | total_tokens |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| demo | verification | 1 | 0 | 120 | 30 | 150 |
+| demo | generation | 2 | 1 | 160 | 40 | 200 |
+
+各组沿用累计接口的统计口径：某组全部用量未知时，三个 Token 字段均为 `null`。示例中的 350 是已知 Token 数，不是完整消耗或费用。未登录或令牌失效返回 `401`，数据库不可用返回 `503`。
+
 #### 在数据库中核对分项
 
 在本地 PostgreSQL 中将下面的示例 UUID 换成 `GET /auth/me` 返回的 `id`，按配置的模型和阶段汇总。三个求和字段仅统计已知用量，`unknown_calls` 是用量未知的调用次数。

@@ -14,7 +14,7 @@ from backend.diagnostics import QUESTIONS, grade_diagnostic, recommend_study, re
 from backend.knowledge import build_rag_context, find_knowledge_passages
 from backend.learning_resources import LEARNING_RESOURCES, find_learning_resources
 from backend.model_limits import ModelLimitUnavailable, ModelRateLimited
-from backend.model_usage import get_model_usage
+from backend.model_usage import get_model_usage, get_model_usage_breakdown
 from backend.rag_answer import RagModelNotConfiguredError, RagModelResponseError, answer_from_knowledge
 from backend.trace_store import get_trace
 from backend.verified_rag import RagRetrievalError, answer_with_verification
@@ -28,6 +28,7 @@ from backend.schemas import (
     LearningTopic,
     LearnerProfileCreate,
     LearnerProfileRead,
+    ModelUsageGroupRead,
     ModelUsageRead,
     RagAnswerRead,
     RagContextRead,
@@ -263,6 +264,15 @@ def read_model_usage(user: CurrentUser, response: Response) -> ModelUsageRead:
     response.headers["Cache-Control"] = "no-store"
     try:
         return get_model_usage(user.id)
+    except (psycopg.Error, OSError, KeyError) as error:
+        raise HTTPException(status_code=503, detail="Model usage storage is unavailable") from error
+
+
+@app.get("/model-usage/me/breakdown")
+def read_model_usage_breakdown(user: CurrentUser, response: Response) -> list[ModelUsageGroupRead]:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return get_model_usage_breakdown(user.id)
     except (psycopg.Error, OSError, KeyError) as error:
         raise HTTPException(status_code=503, detail="Model usage storage is unavailable") from error
 

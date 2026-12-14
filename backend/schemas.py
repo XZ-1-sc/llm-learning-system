@@ -79,6 +79,11 @@ class ModelUsageRead(BaseModel):
     total_tokens: int | None
 
 
+class ModelUsageGroupRead(ModelUsageRead):
+    model: str
+    stage: Literal["verification", "generation"]
+
+
 class RagTrace(BaseModel):
     trace_id: str = Field(default_factory=lambda: uuid4().hex)
     passage_id: str | None = None
